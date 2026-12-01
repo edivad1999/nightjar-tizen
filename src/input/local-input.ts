@@ -1,52 +1,8 @@
-import { buttonChanges, mouseMoveMessage, type InputMessage, type PointerEdge } from "../protocol/input.ts";
+import type { PointerEdge } from "../protocol/input.ts";
 import { isStreamMenuBack, leavesForTv, streamKeyDecision, type KeySample } from "../ui/keys.ts";
 import type { InputFocus } from "./focus.ts";
 
 export type Point = { x: number; y: number };
-
-export type LocalMotion = {
-  locked: boolean;
-  movementX: number;
-  movementY: number;
-  clientX: number;
-  clientY: number;
-  buttons: number;
-  previousButtons: number;
-  previousPoint: Point | null;
-  swapButtons: boolean;
-  pointerType?: string;
-};
-
-export type LocalMotionResult = {
-  messages: InputMessage[];
-  point: Point | null;
-};
-
-export function localPointer(sample: LocalMotion): LocalMotionResult {
-  if (sample.pointerType === "touch" || sample.pointerType === "pen") {
-    return { messages: [], point: sample.previousPoint };
-  }
-  const messages: InputMessage[] = [];
-  let point: Point | null;
-  if (sample.locked) {
-    const move = mouseMoveMessage(sample.movementX, sample.movementY);
-    if (move) {
-      messages.push(move);
-    }
-    point = null;
-  } else {
-    const next = { x: sample.clientX, y: sample.clientY };
-    if (sample.previousPoint) {
-      const move = mouseMoveMessage(next.x - sample.previousPoint.x, next.y - sample.previousPoint.y);
-      if (move) {
-        messages.push(move);
-      }
-    }
-    point = next;
-  }
-  messages.push(...buttonChanges(sample.previousButtons, sample.buttons, sample.swapButtons));
-  return { messages, point };
-}
 
 export type MouseMode = "locked" | "fallback" | "none";
 

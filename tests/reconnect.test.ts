@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { WebSocketServer, type WebSocket } from "ws";
 import { SignallingClient, type MediaFailure, type MediaPeer } from "../src/net/client.ts";
-import { watchPeer } from "../src/net/browser-peer.ts";
+import { BrowserPeer, watchPeer } from "../src/net/browser-peer.ts";
 import { clientLogMessage } from "../src/protocol/parse.ts";
 import { shouldAutoPair } from "../src/domain/pairing.ts";
 import { type Phase } from "../src/protocol/machine.ts";
@@ -490,3 +490,210 @@ test("peer connection failure and timeouts end the attempt once", async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(rtpFailures, ["no inbound rtp"]);
 });
+
+test("an ice failure after the peer has connected still ends the attempt", () => {
+  const reasons: string[] = [];
+  let connection = "connected";
+  let ice = "connected";
+  let onIce = () => {};
+  let onConnection = () => {};
+  watchPeer({
+    connectionState: () => connection,
+    iceState: () => ice,
+    listen(connectionHandler, iceHandler) {
+      onConnection = connectionHandler;
+      onIce = iceHandler;
+    },
+    stats: async () => null,
+  }, (why) => reasons.push(why), {
+    schedule() {
+      return () => {};
+    },
+  });
+  ice = "failed";
+  onIce();
+  connection = "failed";
+  onConnection();
+  assert.deepEqual(reasons, ["ice failed"]);
+});
+
+const CURSOR_ON = '{"type":"cursor-shape-request","enabled":true,"wantPosition":true}';
+const CURSOR_OFF = '{"type":"cursor-shape-request","enabled":false,"wantPosition":false}';
+
+test("control text stays text, cursor bytes stay binary, and the shape request follows the channel", async () => {
+  const fake = installControlPeer();
+  try {
+    const peer = new BrowserPeer(fake.video);
+    const text: string[] = [];
+    const binary: number[] = [];
+    let closed = 0;
+    peer.setControlHandler((value) => text.push(value));
+    peer.setControlBinaryHandler((value) => binary.push(value[0] ?? -1, value[1] ?? -1));
+    peer.setControlClosedHandler(() => {
+      closed += 1;
+    });
+    peer.requestCursorShapes(true);
+    await peer.acceptOffer("v=0\r\n");
+    assert.equal(closed, 1);
+    const channel = fake.openControl();
+    assert.equal(channel.binaryType, "arraybuffer");
+    assert.deepEqual(channel.sent, []);
+    channel.open();
+    assert.deepEqual(channel.sent, [CURSOR_ON]);
+
+    channel.emit('{"v":1,"type":"rumble"}');
+    const shape = new Uint8Array([0x41, 0x55, 0x01]);
+    channel.emit(shape.buffer);
+    channel.emit(shape);
+    channel.emit(new Blob([shape]));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(text, ['{"v":1,"type":"rumble"}']);
+    assert.deepEqual(binary, [0x41, 0x55, 0x41, 0x55, 0x41, 0x55]);
+
+    await peer.acceptOffer("v=0\r\n");
+    assert.deepEqual(channel.sent, [CURSOR_ON, CURSOR_OFF]);
+    const again = fake.openControl();
+    again.open();
+    assert.deepEqual(again.sent, [CURSOR_ON]);
+    peer.requestCursorShapes(false);
+    assert.deepEqual(again.sent, [CURSOR_ON, CURSOR_OFF]);
+    await peer.acceptOffer("v=0\r\n");
+    const quiet = fake.openControl();
+    quiet.open();
+    assert.deepEqual(quiet.sent, []);
+  } finally {
+    fake.restore();
+  }
+});
+
+test("a cursor blob that finishes after the control channel closes is dropped", async () => {
+  const fake = installControlPeer();
+  try {
+    const peer = new BrowserPeer(fake.video);
+    const binary: number[] = [];
+    peer.setControlBinaryHandler((value) => binary.push(value[0] ?? -1));
+    await peer.acceptOffer("v=0\r\n");
+    const channel = fake.openControl();
+    channel.open();
+    let finish: (value: ArrayBuffer) => void = () => {};
+    const blob = new Blob([new Uint8Array([0x41, 0x55])]);
+    blob.arrayBuffer = () => new Promise((resolve) => {
+      finish = resolve;
+    });
+    channel.emit(blob);
+    peer.close();
+    const bytes = new ArrayBuffer(2);
+    new Uint8Array(bytes).set([0x41, 0x55]);
+    finish(bytes);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(binary, []);
+  } finally {
+    fake.restore();
+  }
+});
+
+test("closing a peer with no control channel resets the cursor and sends nothing", () => {
+  const fake = installControlPeer();
+  try {
+    const peer = new BrowserPeer(fake.video);
+    let closed = 0;
+    peer.setControlClosedHandler(() => {
+      closed += 1;
+    });
+    peer.close();
+    assert.equal(closed, 1);
+  } finally {
+    fake.restore();
+  }
+});
+
+function installControlPeer(): {
+  video: HTMLVideoElement;
+  openControl: () => ControlChannel;
+  restore: () => void;
+} {
+  const peers: FakePeer[] = [];
+  const previousPeer = globalThis.RTCPeerConnection;
+  const previousMedia = globalThis.MediaStream;
+  class FakeMediaStream {
+    addTrack(): void {}
+    removeTrack(): void {}
+    getTracks(): never[] {
+      return [];
+    }
+  }
+  class FakePeer {
+    ontrack: ((event: RTCTrackEvent) => void) | null = null;
+    onicecandidate: ((event: RTCPeerConnectionIceEvent) => void) | null = null;
+    ondatachannel: ((event: { channel: ControlChannel }) => void) | null = null;
+    constructor() {
+      peers.push(this);
+    }
+    close(): void {}
+    setRemoteDescription(): Promise<void> {
+      return Promise.resolve();
+    }
+    setLocalDescription(): Promise<void> {
+      return Promise.resolve();
+    }
+    createAnswer(): Promise<RTCSessionDescriptionInit> {
+      return Promise.resolve({ type: "answer", sdp: "" });
+    }
+    addIceCandidate(): Promise<void> {
+      return Promise.resolve();
+    }
+  }
+  globalThis.MediaStream = FakeMediaStream as unknown as typeof MediaStream;
+  globalThis.RTCPeerConnection = FakePeer as unknown as typeof RTCPeerConnection;
+  return {
+    video: {
+      srcObject: null,
+      muted: false,
+      play() {
+        return Promise.resolve();
+      },
+    } as unknown as HTMLVideoElement,
+    openControl() {
+      const pc = peers.at(-1);
+      if (!pc) {
+        throw new Error("The test has no peer connection");
+      }
+      const channel: ControlChannel = {
+        label: "control",
+        binaryType: "blob",
+        readyState: "connecting",
+        sent: [],
+        onopen: null,
+        onmessage: null,
+        send(data: string) {
+          channel.sent.push(data);
+        },
+        emit(data: unknown) {
+          channel.onmessage?.({ data });
+        },
+        open() {
+          channel.readyState = "open";
+          channel.onopen?.();
+        },
+      };
+      pc.ondatachannel?.({ channel });
+      return channel;
+    },
+    restore() {
+      globalThis.RTCPeerConnection = previousPeer;
+      globalThis.MediaStream = previousMedia;
+    },
+  };
+}
+
+type ControlChannel = {
+  label: string;
+  binaryType: string;
+  readyState: string;
+  sent: string[];
+  onopen: (() => void) | null;
+  onmessage: ((event: { data: unknown }) => void) | null;
+  send: (data: string) => void;
+  emit: (data: unknown) => void;
+  open: () => void;
+};

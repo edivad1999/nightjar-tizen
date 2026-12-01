@@ -2,57 +2,54 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   acceptPointerSource,
-  localPointer,
   mouseMode,
   mouseStatusLine,
   pointerEdge,
 } from "../src/input/local-input.ts";
-import { encodeInputMessage, nextButtonMask } from "../src/protocol/input.ts";
+import { nextButtonMask, pointerMessages, type PointerSample } from "../src/protocol/input.ts";
 
-const still = {
-  movementX: 0,
-  movementY: 0,
-  clientX: 0,
-  clientY: 0,
-  buttons: 0,
-  previousButtons: 0,
-  previousPoint: null as { x: number; y: number } | null,
-  swapButtons: false,
+const picture = {
+  box: { left: 0, top: 0, width: 1920, height: 1080 },
+  video: { width: 1920, height: 1080 },
 };
 
-test("pointer lock sends Nightjar's relative move, and a refused lock sends the same move from later positions", () => {
-  const locked = localPointer({
-    ...still,
+function sample(patch: Partial<PointerSample> & Pick<PointerSample, "locked" | "clientX" | "clientY">): PointerSample {
+  return {
+    movementX: 0,
+    movementY: 0,
+    buttons: 0,
+    previousButtons: 0,
+    ...picture,
+    ...patch,
+  };
+}
+
+test("pointer lock sends a relative move, and an unlocked pointer sends a position on the first sample", () => {
+  const locked = pointerMessages(sample({
     locked: true,
     movementX: -3,
     movementY: 5,
     clientX: 400,
     clientY: 300,
-    previousPoint: { x: 10, y: 10 },
-  });
-  assert.deepEqual(locked.messages.map(encodeInputMessage), [
-    '{"v":1,"type":"mouse-move","dx":-3,"dy":5}',
-  ]);
-  assert.equal(locked.point, null);
+  }));
+  assert.deepEqual(locked, [{ v: 1, type: "mouse-move", dx: -3, dy: 5 }]);
 
-  const parked = localPointer({
-    ...still,
-    locked: false,
-    clientX: 100,
-    clientY: 40,
-  });
-  assert.deepEqual(parked.messages, []);
-  const step = localPointer({
-    ...still,
-    locked: false,
-    clientX: 112,
-    clientY: 31,
-    previousPoint: parked.point,
-  });
-  assert.deepEqual(step.messages.map(encodeInputMessage), [
-    '{"v":1,"type":"mouse-move","dx":12,"dy":-9}',
-  ]);
-  assert.equal(step.messages.some((message) => message.type === "mouse-position"), false);
+  const first = pointerMessages(sample({ locked: false, clientX: 100, clientY: 40 }));
+  assert.deepEqual(first, [{ v: 1, type: "mouse-position", x: 100 / 1920, y: 40 / 1080 }]);
+
+  const step = pointerMessages(sample({ locked: false, clientX: 112, clientY: 31 }));
+  assert.deepEqual(step, [{ v: 1, type: "mouse-position", x: 112 / 1920, y: 31 / 1080 }]);
+});
+
+test("a point in the letterbox bar clamps to the picture edge", () => {
+  const box = { left: 0, top: 0, width: 200, height: 100 };
+  const video = { width: 100, height: 100 };
+  const leftBar = pointerMessages(sample({ locked: false, clientX: 0, clientY: 50, box, video }));
+  assert.deepEqual(leftBar, [{ v: 1, type: "mouse-position", x: 0, y: 0.5 }]);
+  const rightBar = pointerMessages(sample({ locked: false, clientX: 200, clientY: 50, box, video }));
+  assert.deepEqual(rightBar, [{ v: 1, type: "mouse-position", x: 1, y: 0.5 }]);
+  const center = pointerMessages(sample({ locked: false, clientX: 100, clientY: 50, box, video }));
+  assert.deepEqual(center, [{ v: 1, type: "mouse-position", x: 0.5, y: 0.5 }]);
 });
 
 test("a runtime without MouseEvent.buttons still presses and releases the button index", () => {
@@ -60,15 +57,17 @@ test("a runtime without MouseEvent.buttons still presses and releases the button
   assert.deepEqual(down, { mask: 1, live: false });
   const held = nextButtonMask(down.mask, down.live, { edge: "move", button: null, buttons: 0 });
   assert.deepEqual(held, { mask: 1, live: false });
-  const click = localPointer({
-    ...still,
+  const click = pointerMessages(sample({
     locked: false,
     buttons: down.mask,
     clientX: 8,
     clientY: 8,
-  });
-  assert.deepEqual(click.messages.map(encodeInputMessage), [
-    '{"v":1,"type":"mouse-button","button":0,"down":true}',
+    box: { left: 0, top: 0, width: 16, height: 16 },
+    video: { width: 16, height: 16 },
+  }));
+  assert.deepEqual(click, [
+    { v: 1, type: "mouse-position", x: 0.5, y: 0.5 },
+    { v: 1, type: "mouse-button", button: 0, down: true },
   ]);
   const right = nextButtonMask(0, false, { edge: "down", button: 2, buttons: null });
   assert.equal(right.mask, 2);

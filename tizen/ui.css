@@ -90,6 +90,15 @@ button, input { font-family: inherit; }
   cursor: none;
 }
 
+#stream-cursor {
+  position: fixed;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  z-index: 3;
+  display: none;
+}
+
 .hide-pointer,
 .hide-pointer * {
   cursor: none;

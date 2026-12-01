@@ -1,4 +1,5 @@
 import type { AudioChannels } from "../domain/settings.ts";
+import { cursorShapeRequest } from "../protocol/cursor.ts";
 import { prepareLocalAnswer } from "../protocol/sdp.ts";
 import type { MediaFailure, MediaPeer } from "./client.ts";
 
@@ -157,6 +158,9 @@ export class BrowserPeer implements MediaPeer {
   private gamepad: RTCDataChannel | null = null;
   private input: RTCDataChannel | null = null;
   private onControl: ((text: string) => void) | null = null;
+  private onControlBinary: ((data: Uint8Array) => void) | null = null;
+  private onControlClosed: (() => void) | null = null;
+  private cursorRequest: { enabled: true; wantPosition: true } | null = null;
   private onCandidate: ((candidate: string, mid: string) => void) | null = null;
   private onFailed: ((failure: MediaFailure) => void) | null = null;
   private onPlayback: ((state: "playing" | "muted" | "blocked", detail: string) => void) | null = null;
@@ -169,10 +173,6 @@ export class BrowserPeer implements MediaPeer {
     this.video = video;
   }
 
-  /**
-   * Call from the Play click, after the previous picture is closed, and do not await it.
-   * An empty stream can leave play() pending until a track arrives.
-   */
   primePlayback(): void {
     this.playCurrent();
   }
@@ -203,12 +203,7 @@ export class BrowserPeer implements MediaPeer {
     };
     pc.ondatachannel = (event) => {
       if (event.channel.label === "control") {
-        this.control = event.channel;
-        event.channel.onmessage = (message) => {
-          if (typeof message.data === "string") {
-            this.onControl?.(message.data);
-          }
-        };
+        this.attachControl(event.channel);
       }
       if (event.channel.label === "gamepad") {
         this.gamepad = event.channel;
@@ -269,7 +264,6 @@ export class BrowserPeer implements MediaPeer {
     }
   }
 
-  /** Text frame on the client-opened `input` channel. False when it is not open. */
   sendInput(text: string): boolean {
     if (this.input?.readyState !== "open") {
       return false;
@@ -280,6 +274,21 @@ export class BrowserPeer implements MediaPeer {
 
   setControlHandler(handler: ((text: string) => void) | null): void {
     this.onControl = handler;
+  }
+
+  setControlBinaryHandler(handler: ((data: Uint8Array) => void) | null): void {
+    this.onControlBinary = handler;
+  }
+
+  setControlClosedHandler(handler: (() => void) | null): void {
+    this.onControlClosed = handler;
+  }
+
+  requestCursorShapes(enabled: boolean): void {
+    this.cursorRequest = enabled ? { enabled: true, wantPosition: true } : null;
+    if (this.control?.readyState === "open") {
+      this.control.send(cursorShapeRequest(enabled));
+    }
   }
 
   setCandidateHandler(handler: ((candidate: string, mid: string) => void) | null): void {
@@ -345,13 +354,70 @@ export class BrowserPeer implements MediaPeer {
     }
   }
 
+  private attachControl(channel: RTCDataChannel): void {
+    this.control = channel;
+    channel.binaryType = "arraybuffer";
+    const sendPending = () => {
+      if (this.control === channel && this.cursorRequest && channel.readyState === "open") {
+        channel.send(cursorShapeRequest(true));
+      }
+    };
+    channel.onopen = sendPending;
+    sendPending();
+    channel.onmessage = (message) => {
+      this.deliverControl(channel, message.data);
+    };
+  }
+
+  private deliverControl(channel: RTCDataChannel, data: unknown): void {
+    if (this.control !== channel) {
+      return;
+    }
+    if (typeof data === "string") {
+      this.onControl?.(data);
+      return;
+    }
+    if (data instanceof ArrayBuffer) {
+      this.onControlBinary?.(copyBytes(data));
+      return;
+    }
+    if (ArrayBuffer.isView(data)) {
+      this.onControlBinary?.(copyBytes(data));
+      return;
+    }
+    if (typeof Blob !== "undefined" && data instanceof Blob) {
+      void data.arrayBuffer().then((buf) => {
+        if (this.control !== channel) {
+          return;
+        }
+        this.onControlBinary?.(copyBytes(buf));
+      });
+    }
+  }
+
   private releaseConnection(): void {
     this.stopWatch?.();
     this.stopWatch = null;
+    const control = this.control;
     this.control = null;
     this.gamepad = null;
     this.input = null;
+    if (control) {
+      control.onmessage = null;
+      control.onopen = null;
+      if (control.readyState === "open") {
+        control.send(cursorShapeRequest(false));
+      }
+    }
+    this.onControlClosed?.();
     this.pc?.close();
     this.pc = null;
   }
+}
+
+function copyBytes(data: ArrayBuffer | ArrayBufferView): Uint8Array {
+  const view = data instanceof ArrayBuffer
+    ? new Uint8Array(data)
+    : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  return new Uint8Array(view);
 }
