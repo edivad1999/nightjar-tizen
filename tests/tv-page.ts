@@ -14,6 +14,7 @@ class BootNode {
   autocomplete = "";
   role = "";
   srcObject: unknown = null;
+  src = "";
   videoWidth = 0;
   videoHeight = 0;
   parentElement: BootNode | null = null;
@@ -60,6 +61,16 @@ class BootNode {
     }
   }
 
+  removeAttribute(name: string): void {
+    if (name === "src") {
+      this.src = "";
+    }
+  }
+
+  getBoundingClientRect(): { left: number; top: number; width: number; height: number } {
+    return { left: 0, top: 0, width: 0, height: 0 };
+  }
+
   addEventListener(): void {}
 
   play(): Promise<void> {
@@ -75,6 +86,11 @@ class BootElement extends BootNode {}
 class BootVideo extends BootElement {
   constructor() {
     super("VIDEO");
+  }
+}
+class BootImage extends BootElement {
+  constructor() {
+    super("IMG");
   }
 }
 
@@ -245,10 +261,12 @@ export function installTvPage(options?: {
   const body = new BootElement("BODY");
   const app = new BootElement("DIV");
   const video = new BootVideo();
+  const cursor = new BootImage();
   app.id = "app";
   video.id = "stream";
+  cursor.id = "stream-cursor";
   documentElement.append(body);
-  body.append(video, app);
+  body.append(video, cursor, app);
 
   const document = {
     documentElement,
@@ -345,6 +363,7 @@ export function installTvPage(options?: {
   };
   define("HTMLElement", BootElement);
   define("HTMLVideoElement", BootVideo);
+  define("HTMLImageElement", BootImage);
   define("HTMLButtonElement", BootElement);
   define("MediaStream", class MediaStream {});
   define("document", document);

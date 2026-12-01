@@ -15,6 +15,7 @@ class BootNode {
   autocomplete = "";
   role = "";
   srcObject: unknown = null;
+  src = "";
   videoWidth = 0;
   videoHeight = 0;
   readonly dataset: Record<string, string> = {};
@@ -65,6 +66,16 @@ class BootNode {
     }
   }
 
+  removeAttribute(name: string): void {
+    if (name === "src") {
+      this.src = "";
+    }
+  }
+
+  getBoundingClientRect(): { left: number; top: number; width: number; height: number } {
+    return { left: 0, top: 0, width: 0, height: 0 };
+  }
+
   addEventListener(type: string, listener: BootListener): void {
     this.listeners.push((event) => {
       if (type === "keydown" || type === "keyup") {
@@ -87,6 +98,12 @@ class BootVideo extends BootElement {
   }
 }
 
+class BootImage extends BootElement {
+  constructor() {
+    super("IMG");
+  }
+}
+
 const timers = new Set<ReturnType<typeof setInterval>>();
 let active: BootNode | null = null;
 let keyEvents = 0;
@@ -96,10 +113,12 @@ const documentElement = new BootElement("HTML");
 const body = new BootElement("BODY");
 const app = new BootElement("DIV");
 const video = new BootVideo();
+const cursor = new BootImage();
 app.id = "app";
 video.id = "stream";
+cursor.id = "stream-cursor";
 documentElement.append(body);
-body.append(video, app);
+body.append(video, cursor, app);
 
 function matches(node: BootNode, selector: string): boolean {
   if (selector.startsWith("#")) {
@@ -210,6 +229,7 @@ Object.defineProperty(globalThis, "navigator", {
 Object.assign(globalThis, {
   HTMLElement: BootElement,
   HTMLVideoElement: BootVideo,
+  HTMLImageElement: BootImage,
   MediaStream: class MediaStream {},
   document,
   window: bootWindow,

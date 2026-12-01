@@ -18,6 +18,7 @@ import {
   type StreamSettings,
 } from "../domain/settings.ts";
 import { BrowserPeer } from "../net/browser-peer.ts";
+import { CursorController, cursorAnchor, streamCursor } from "../protocol/cursor.ts";
 import { SignallingClient, type MediaPeer } from "../net/client.ts";
 import { QUIT_GIVE_UP_MS } from "../protocol/machine.ts";
 import { CLIENT_LOG_FLUSH_MS } from "../net/client-log.ts";
@@ -38,8 +39,8 @@ import {
   type PadSnapshot,
 } from "../input/pads.ts";
 import { captureLocalInput, pointerLockStep } from "../input/focus.ts";
-import { acceptPointerSource, localPointer, mouseMode, mouseStatusLine, pointerEdge, routeStreamKey, type MouseMode, type Point } from "../input/local-input.ts";
-import { InputSession, Wheel, keyMessage, nextButtonMask, textMessages } from "../protocol/input.ts";
+import { acceptPointerSource, mouseMode, mouseStatusLine, pointerEdge, routeStreamKey, type MouseMode, type Point } from "../input/local-input.ts";
+import { InputSession, Wheel, keyMessage, nextButtonMask, pointerMessages, textMessages } from "../protocol/input.ts";
 import { DISCOVER_DATAGRAM, DISCOVERY_PORT, clientLogMessage, keyframeMessage } from "../protocol/parse.ts";
 import { magicPacket, stepWakePlay, type WakePlay } from "../protocol/wol.ts";
 import { openArtworkCache, type CachedApp } from "../storage/artwork-cache.ts";
@@ -271,11 +272,13 @@ function fittedPlaySettings(): StreamSettings {
 
 const appNode = document.querySelector("#app");
 const videoNode = document.querySelector("#stream");
-if (!(appNode instanceof HTMLElement) || !(videoNode instanceof HTMLVideoElement)) {
+const cursorNode = document.querySelector("#stream-cursor");
+if (!(appNode instanceof HTMLElement) || !(videoNode instanceof HTMLVideoElement) || !(cursorNode instanceof HTMLImageElement)) {
   throw new Error("Nightjar is missing its page");
 }
 const appRoot = appNode;
 const streamVideo = videoNode;
+const streamCursorImage = cursorNode;
 
 bindStorage(openTvStore({
   preference: tvHost()?.preference ?? null,
@@ -288,6 +291,17 @@ let suspendedStream = false;
 let exitArmed = false;
 let focusItems: FocusItem[] = [];
 const peer = new BrowserPeer(streamVideo);
+const cursor = new CursorController(() => {
+  paintStreamCursor();
+});
+let cursorShapesOn = false;
+let shownCursorUrl = "";
+peer.setControlBinaryHandler((data) => {
+  cursor.apply(data);
+});
+peer.setControlClosedHandler(() => {
+  cursor.reset();
+});
 const streamInput = new InputSession((text) => peer.sendInput(text));
 const wheel = new Wheel();
 let pointerButtons = 0;
@@ -491,6 +505,7 @@ function syncPointerLock(): void {
 }
 
 function publishMouse(): void {
+  paintStreamCursor();
   const mode = mouseMode({
     enabled: controlPrefs().localInput,
     capturing: streamCapturing(),
@@ -628,6 +643,7 @@ const client = new SignallingClient(peer satisfies MediaPeer, {
     const notice = pairNotice;
     pairNotice = null;
     apply({ kind: "link", link, notice });
+    syncCursorShapes();
     watchQuit(link);
     flushLaunchLogs();
     if (shouldAutoPair({
@@ -1481,7 +1497,7 @@ function takePointer(event: MouseEvent, source: "pointer" | "mouse"): void {
     requestStreamPointerLock();
   }
   if (mode !== "none") {
-    const result = localPointer({
+    const messages = pointerMessages({
       locked: mode === "locked",
       pointerType: pointerType || undefined,
       movementX: event.movementX,
@@ -1490,11 +1506,16 @@ function takePointer(event: MouseEvent, source: "pointer" | "mouse"): void {
       clientY: event.clientY,
       buttons: next.mask,
       previousButtons: pointerButtons,
-      previousPoint: pointerPoint,
+      box: streamBox(),
+      video: { width: streamVideo.videoWidth, height: streamVideo.videoHeight },
       swapButtons: controlPrefs().swapMouseButtons,
     });
-    pointerPoint = result.point;
-    for (const message of result.messages) {
+    if (mode === "locked") {
+      pointerPoint = null;
+    } else if (Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+      pointerPoint = { x: event.clientX, y: event.clientY };
+    }
+    for (const message of messages) {
       if (streamInput.send(message)) {
         mouseSent += 1;
       }
@@ -1851,6 +1872,56 @@ window.setInterval(() => {
   }
   health.flushLogs((message) => client.sendAuthenticated(JSON.stringify(message)));
 }, CLIENT_LOG_FLUSH_MS);
+
+function streamBox(): { left: number; top: number; width: number; height: number } {
+  const box = streamVideo.getBoundingClientRect();
+  return { left: box.left, top: box.top, width: box.width, height: box.height };
+}
+
+function paintStreamCursor(): void {
+  const phase = shell.link.phase;
+  const placed = streamCursor({
+    view: cursor.view(),
+    anchor: cursorAnchor({
+      locked: document.pointerLockElement === streamVideo,
+      mouseMode: phase.kind === "online" && phase.snapshot.mouseMode,
+      point: pointerPoint,
+    }),
+    point: pointerPoint,
+    box: streamBox(),
+    video: { width: streamVideo.videoWidth, height: streamVideo.videoHeight },
+    menuOpen: shellInputFocus(shell) !== "stream",
+  });
+  if (placed.kind === "none") {
+    if (shownCursorUrl !== "") {
+      shownCursorUrl = "";
+      streamCursorImage.removeAttribute("src");
+    }
+    streamCursorImage.style.display = "none";
+    return;
+  }
+  if (shownCursorUrl !== placed.url) {
+    shownCursorUrl = placed.url;
+    streamCursorImage.src = placed.url;
+  }
+  streamCursorImage.style.display = "block";
+  streamCursorImage.style.left = `${placed.x}px`;
+  streamCursorImage.style.top = `${placed.y}px`;
+  streamCursorImage.style.width = `${placed.width}px`;
+  streamCursorImage.style.height = `${placed.height}px`;
+}
+
+function syncCursorShapes(): void {
+  const live = sessionLive();
+  if (live === cursorShapesOn) {
+    return;
+  }
+  cursorShapesOn = live;
+  peer.requestCursorShapes(live);
+  if (!live) {
+    cursor.reset();
+  }
+}
 
 function sessionLive(): boolean {
   const phase = shell.link.phase;

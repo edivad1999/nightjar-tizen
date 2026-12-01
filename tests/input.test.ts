@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { localPointer, routeStreamKey } from "../src/input/local-input.ts";
+import { routeStreamKey } from "../src/input/local-input.ts";
 import { BrowserPeer, openInputChannel } from "../src/net/browser-peer.ts";
 import { InputSession, Wheel, encodeInputMessage, pointerMessages, textMessages } from "../src/protocol/input.ts";
 import { applyStreamKey, keyAction, leavesForTv, streamKeyDecision, type KeySample } from "../src/ui/keys.ts";
@@ -148,92 +148,84 @@ test("swap mouse buttons exchanges the left and right clicks sent to the PC", ()
   assert.deepEqual(right.map(encodeInputMessage), ['{"v":1,"type":"mouse-button","button":0,"down":true}']);
 });
 
-const motion = {
-  movementX: 0,
-  movementY: 0,
-  clientX: 0,
-  clientY: 0,
-  buttons: 0,
-  previousButtons: 0,
-  previousPoint: null as { x: number; y: number } | null,
-  swapButtons: false,
-};
-
-test("pointer lock sends a relative move, and a refused lock turns later positions into deltas", () => {
-  const locked = localPointer({
-    ...motion,
+test("pointer lock sends a relative move, and the first unlocked sample sends a position", () => {
+  const box = { left: 0, top: 0, width: 1920, height: 1080 };
+  const video = { width: 1920, height: 1080 };
+  const locked = pointerMessages({
     locked: true,
     movementX: -3,
     movementY: 5,
-    previousPoint: { x: 10, y: 10 },
+    clientX: 400,
+    clientY: 300,
+    buttons: 0,
+    previousButtons: 0,
+    box,
+    video,
   });
-  assert.deepEqual(locked.messages.map(encodeInputMessage), [
+  assert.deepEqual(locked.map(encodeInputMessage), [
     '{"v":1,"type":"mouse-move","dx":-3,"dy":5}',
   ]);
-  assert.equal(locked.point, null);
+  assert.equal(locked.some((message) => message.type === "mouse-position"), false);
 
-  const origin = localPointer({
-    ...motion,
+  const first = pointerMessages({
     locked: false,
+    movementX: 12,
+    movementY: -9,
     clientX: 100,
     clientY: 40,
     buttons: 1,
-    previousPoint: locked.point,
+    previousButtons: 0,
+    box,
+    video,
   });
-  assert.deepEqual(origin.messages.map(encodeInputMessage), [
+  assert.deepEqual(first.map(encodeInputMessage), [
+    `{"v":1,"type":"mouse-position","x":${100 / 1920},"y":${40 / 1080}}`,
     '{"v":1,"type":"mouse-button","button":0,"down":true}',
   ]);
-  assert.deepEqual(origin.point, { x: 100, y: 40 });
 
-  const delta = localPointer({
-    ...motion,
+  const step = pointerMessages({
     locked: false,
+    movementX: 12,
+    movementY: -9,
     clientX: 112,
     clientY: 31,
-    previousPoint: origin.point,
     buttons: 1,
     previousButtons: 1,
+    box,
+    video,
   });
-  assert.deepEqual(delta.messages.map(encodeInputMessage), [
-    '{"v":1,"type":"mouse-move","dx":12,"dy":-9}',
+  assert.deepEqual(step.map(encodeInputMessage), [
+    `{"v":1,"type":"mouse-position","x":${112 / 1920},"y":${31 / 1080}}`,
   ]);
-  assert.equal(delta.messages.some((message) => message.type === "mouse-position"), false);
 });
 
 test("touch and pen do not move the PC pointer", () => {
-  const touch = localPointer({
-    ...motion,
+  const box = { left: 0, top: 0, width: 100, height: 100 };
+  const video = { width: 100, height: 100 };
+  assert.deepEqual(pointerMessages({
     locked: true,
     pointerType: "touch",
     movementX: 4,
     movementY: 4,
+    clientX: 8,
+    clientY: 9,
     buttons: 1,
-    previousPoint: { x: 8, y: 9 },
-  });
-  assert.deepEqual(touch.messages, []);
-  assert.deepEqual(touch.point, { x: 8, y: 9 });
-  const pen = localPointer({
-    ...motion,
+    previousButtons: 0,
+    box,
+    video,
+  }), []);
+  assert.deepEqual(pointerMessages({
     locked: false,
     pointerType: "pen",
+    movementX: 0,
+    movementY: 0,
     clientX: 3,
     clientY: 3,
     buttons: 1,
-    previousPoint: { x: 1, y: 1 },
-  });
-  assert.deepEqual(pen.messages, []);
-  assert.deepEqual(pen.point, { x: 1, y: 1 });
-});
-
-test("local pointer swap still exchanges the left and right buttons", () => {
-  const left = localPointer({ ...motion, locked: true, buttons: 1, swapButtons: true });
-  assert.deepEqual(left.messages.map(encodeInputMessage), [
-    '{"v":1,"type":"mouse-button","button":2,"down":true}',
-  ]);
-  const right = localPointer({ ...motion, locked: true, buttons: 2, swapButtons: true });
-  assert.deepEqual(right.messages.map(encodeInputMessage), [
-    '{"v":1,"type":"mouse-button","button":0,"down":true}',
-  ]);
+    previousButtons: 0,
+    box,
+    video,
+  }), []);
 });
 
 function key(code: string, keyName: string, keyCode: number): KeySample {
@@ -350,10 +342,22 @@ test("remote Back still opens the app, and Menu and colour keys keep host codes"
   }).to, "app");
 });
 
-test("the stream page stylesheet hides the pointer", () => {
+test("the stream page stylesheet hides the pointer and keeps a sprite above the page", () => {
   const css = readFileSync(new URL("../tizen/ui.css", import.meta.url), "utf8");
   assert.match(css, /#stream\s*\{[^}]*cursor:\s*none/);
   assert.match(css, /\.hide-pointer,\s*\.hide-pointer \*\s*\{[^}]*cursor:\s*none/);
+  const sprite = css.match(/#stream-cursor\s*\{([^}]*)\}/);
+  assert.ok(sprite, "missing #stream-cursor");
+  assert.match(sprite[1] ?? "", /position:\s*fixed/);
+  assert.match(sprite[1] ?? "", /pointer-events:\s*none/);
+  assert.match(sprite[1] ?? "", /z-index:\s*3/);
+  assert.match(sprite[1] ?? "", /display:\s*none/);
+  for (const name of ["index.html", "preview.html"]) {
+    const html = readFileSync(new URL(`../tizen/${name}`, import.meta.url), "utf8");
+    const videoAt = html.indexOf('<video id="stream"');
+    const cursorAt = html.indexOf('<img id="stream-cursor" alt="">');
+    assert.ok(videoAt >= 0 && cursorAt > videoAt, name);
+  }
 });
 
 test("an unlocked mouse sends a position and a button, not a relative move", () => {
