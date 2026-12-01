@@ -482,7 +482,6 @@ function requestStreamPointerLock(): void {
   try {
     void Promise.resolve(streamVideo.requestPointerLock()).catch(() => undefined);
   } catch {
-    /* The runtime threw instead of returning a refused promise. */
   }
 }
 

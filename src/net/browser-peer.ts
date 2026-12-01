@@ -173,10 +173,6 @@ export class BrowserPeer implements MediaPeer {
     this.video = video;
   }
 
-  /**
-   * Call from the Play click, after the previous picture is closed, and do not await it.
-   * An empty stream can leave play() pending until a track arrives.
-   */
   primePlayback(): void {
     this.playCurrent();
   }
@@ -268,7 +264,6 @@ export class BrowserPeer implements MediaPeer {
     }
   }
 
-  /** Text frame on the client-opened `input` channel. False when it is not open. */
   sendInput(text: string): boolean {
     if (this.input?.readyState !== "open") {
       return false;
@@ -289,7 +284,6 @@ export class BrowserPeer implements MediaPeer {
     this.onControlClosed = handler;
   }
 
-  /** Stores the cursor opt-in and sends it when `control` is open. `false` clears the store. */
   requestCursorShapes(enabled: boolean): void {
     this.cursorRequest = enabled ? { enabled: true, wantPosition: true } : null;
     if (this.control?.readyState === "open") {

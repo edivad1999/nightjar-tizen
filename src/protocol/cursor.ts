@@ -1,5 +1,3 @@
-/** Rubylight `control` cursor frames. Port of `reference/rubylight/rust/web/src/lib/webrtc/cursor.ts`. */
-
 export const CURSOR_SHAPE_MESSAGE_TYPE = 0x5541;
 export const CURSOR_POSITION_MESSAGE_TYPE = 0x5542;
 export const CURSOR_CACHE_ENTRIES = 32;
@@ -15,7 +13,6 @@ export type CursorImageData = {
   height: number;
   hotspotX: number;
   hotspotY: number;
-  /** Host display scale in percent, from 100 to 400. */
   scale: number;
   rgba: Uint8Array;
 };
@@ -28,9 +25,7 @@ export type CursorShapeMessage =
 
 export type CursorPositionMessage = {
   visible: boolean;
-  /** Hotspot X normalized to 0..65535 across the streamed picture. */
   xNorm: number;
-  /** Hotspot Y normalized to 0..65535 across the streamed picture. */
   yNorm: number;
   seq: number;
 };
@@ -45,7 +40,6 @@ export type EncodedCursor = {
   height: number;
   hotspotX: number;
   hotspotY: number;
-  /** CSS `cursor` value. The stream draws a sprite and leaves this unread. */
   css: string;
 };
 
@@ -90,7 +84,6 @@ export type CursorBox = { left: number; top: number; width: number; height: numb
 export type CursorSize = { width: number; height: number };
 export type CursorPoint = { x: number; y: number };
 
-/** White arrow. The hotspot is the tip at 0, 0. */
 export const DEFAULT_ARROW: Sprite = {
   url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAASklEQVR4nGP4////fwZKwH8ooMgAZJpsA8g2BF0TyYZg00CSIbgUE20IPoVEGUJIEUFDiLEFrxpcgYgNEDSAonRAUUqkSl4YMAAAGzyDfU7nzZgAAAAASUVORK5CYII=",
   width: 16,
@@ -243,7 +236,6 @@ export function encodeBrowserCursor(image: CursorImageData): EncodedCursor | nul
   };
 }
 
-/** Host cursor `0..65535` inside the video box, including `object-fit: contain` bars. */
 export function overlayPosition(
   xNorm: number,
   yNorm: number,
@@ -265,7 +257,6 @@ export function overlayPosition(
   };
 }
 
-/** True when `seq` is strictly newer than `lastSeq` inside half the uint32 range. */
 export function isNewerSeq(seq: number, lastSeq: number): boolean {
   const diff = (seq - lastSeq) >>> 0;
   return diff !== 0 && diff < 0x80000000;
@@ -284,10 +275,6 @@ function browserCursorSchedule(fn: () => void, ms: number): () => void {
   };
 }
 
-/**
- * One stream's cursor. Keeps a 32-entry image cache and waits 150 ms before a hide,
- * so a shape that returns immediately does not flicker.
- */
 export class CursorController {
   active = false;
   css = "";
@@ -510,7 +497,6 @@ export class CursorController {
   }
 }
 
-/** `host` while locked, while the host is moving the cursor, or before the TV has a pointer point. */
 export function cursorAnchor(input: {
   locked: boolean;
   mouseMode: boolean;
