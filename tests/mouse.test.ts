@@ -3,7 +3,6 @@ import test from "node:test";
 import {
   acceptPointerSource,
   mouseMode,
-  mouseStatusLine,
   pointerEdge,
 } from "../src/input/local-input.ts";
 import { nextButtonMask, pointerMessages, type PointerSample } from "../src/protocol/input.ts";
@@ -88,13 +87,11 @@ test("a live buttons mask reports a chord that arrives as a move, then a release
   assert.deepEqual(up, { mask: 0, live: true });
 });
 
-test("mouse mode is locked, fallback, or none, and the debug line counts events", () => {
+test("mouse mode is locked, fallback, or none", () => {
   assert.equal(mouseMode({ enabled: true, capturing: true, locked: true }), "locked");
   assert.equal(mouseMode({ enabled: true, capturing: true, locked: false }), "fallback");
   assert.equal(mouseMode({ enabled: false, capturing: true, locked: true }), "none");
   assert.equal(mouseMode({ enabled: true, capturing: false, locked: false }), "none");
-  assert.equal(mouseStatusLine("fallback", 4, 3), "mouse fallback in 4 sent 3");
-  assert.equal(mouseStatusLine("none", 0, 0), "mouse none in 0 sent 0");
   assert.equal(pointerEdge("mousedown"), "down");
   assert.equal(pointerEdge("pointermove"), "move");
   assert.equal(pointerEdge("mouseup"), "up");

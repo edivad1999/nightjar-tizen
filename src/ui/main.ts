@@ -39,7 +39,7 @@ import {
   type PadSnapshot,
 } from "../input/pads.ts";
 import { captureLocalInput, pointerLockStep } from "../input/focus.ts";
-import { acceptPointerSource, mouseMode, mouseStatusLine, pointerEdge, routeStreamKey, type MouseMode, type Point } from "../input/local-input.ts";
+import { acceptPointerSource, mouseMode, pointerEdge, routeStreamKey, type MouseMode, type Point } from "../input/local-input.ts";
 import { InputSession, Wheel, keyMessage, nextButtonMask, pointerMessages, textMessages } from "../protocol/input.ts";
 import { DISCOVER_DATAGRAM, DISCOVERY_PORT, clientLogMessage, keyframeMessage } from "../protocol/parse.ts";
 import { magicPacket, stepWakePlay, type WakePlay } from "../protocol/wol.ts";
@@ -54,7 +54,7 @@ import { healthOverlayVisible } from "./overlay.ts";
 import { createStreamHealth, type StreamContext } from "./stream-health.ts";
 import { text } from "./strings.ts";
 import { CONTROLS_KEY, controlPrefs, installControlPrefs, loadControlPrefs, storedControlPrefs, toggleControl } from "./controls-settings.ts";
-import { applyLaunchPanel, applyMouseDebug, applyStreamHint, applyStreamView, mountLaunchPanel, mountMouseDebug, mountStreamHint, mountStreamOverlay, render, setStreamChromeParked, setStreamMenuHealth, setStreamOverlayVisible, MENU_LOGS_ID, MENU_STATS_ID } from "./view.ts";
+import { applyLaunchPanel, applyStreamHint, applyStreamView, mountLaunchPanel, mountStreamHint, mountStreamOverlay, render, setStreamChromeParked, setStreamMenuHealth, setStreamOverlayVisible, MENU_LOGS_ID, MENU_STATS_ID } from "./view.ts";
 import { openTvStore, type TvFilesystem, type TvPreference } from "../platform/storage.ts";
 import {
   applyHide,
@@ -308,8 +308,6 @@ let pointerButtons = 0;
 let pointerPoint: Point | null = null;
 let buttonLive = false;
 let pointerThisTurn = false;
-let mouseSeen = 0;
-let mouseSent = 0;
 let reportedMouse: MouseMode | null = null;
 let lockPending = false;
 let capturingInput = false;
@@ -336,7 +334,6 @@ const artworkCache = openArtworkCache();
 let artworkStamp = "";
 const launchTrace = createLaunchTrace();
 const launchPanel = mountLaunchPanel(overlayNodes.launchParent);
-const mouseDebug = mountMouseDebug(overlayNodes.launchParent);
 const streamHint = mountStreamHint(overlayNodes.hintParent);
 const pendingLaunchLogs: string[] = [];
 let liveSince: number | null = null;
@@ -469,8 +466,6 @@ function releaseStreamInput(): void {
   pointerButtons = 0;
   pointerPoint = null;
   buttonLive = false;
-  mouseSeen = 0;
-  mouseSent = 0;
   lockPending = false;
   wheel.reset();
   if (document.pointerLockElement) {
@@ -511,7 +506,6 @@ function publishMouse(): void {
     locked: document.pointerLockElement === streamVideo,
   });
   const onStream = shell.screen === "stream" && shell.launchDebug;
-  applyMouseDebug(mouseDebug, mouseStatusLine(mode, mouseSeen, mouseSent), onStream);
   if (!onStream) {
     reportedMouse = null;
     return;
@@ -1479,7 +1473,6 @@ function takePointer(event: MouseEvent, source: "pointer" | "mouse"): void {
   if (!edge) {
     return;
   }
-  mouseSeen += 1;
   const next = nextButtonMask(pointerButtons, buttonLive, {
     edge,
     button: edge === "move" ? null : event.button,
@@ -1515,9 +1508,7 @@ function takePointer(event: MouseEvent, source: "pointer" | "mouse"): void {
       pointerPoint = { x: event.clientX, y: event.clientY };
     }
     for (const message of messages) {
-      if (streamInput.send(message)) {
-        mouseSent += 1;
-      }
+      streamInput.send(message);
     }
   }
   pointerButtons = next.mask;
