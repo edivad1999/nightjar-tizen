@@ -198,17 +198,14 @@ test("library play reaches a playing video and a stereo answer", { timeout: 60_0
         movementX: 40,
         movementY: -20,
       }));
-      return {
-        frames: [...frames],
-        line: document.querySelector("#mouse-debug")?.textContent ?? "",
-      };
+      return { frames: [...frames] };
     });
     assert.equal(delivered.frames.filter((line) => line.includes('"type":"mouse-move"')).length >= 2, true);
     assert.equal(
       delivered.frames.some((line) => line.includes('"type":"mouse-button"') && line.includes('"button":0')),
       true,
     );
-    assert.match(delivered.line, /mouse (fallback|locked) in \d+ sent [1-9]/);
+    assert.equal(await page.$("#mouse-debug"), null);
 
     const hostKeys = await page.evaluate(() => {
       const frames = (window as unknown as { inputFrames: string[] }).inputFrames;
@@ -238,8 +235,6 @@ test("library play reaches a playing video and a stereo answer", { timeout: 60_0
       }));
     });
     await page.waitForSelector("#menu-resume");
-    const menuLine = await page.$eval("#mouse-debug", (node) => node.textContent ?? "");
-    assert.match(menuLine, /mouse none /);
     const duringMenu = await page.evaluate(() => {
       const frames = (window as unknown as { inputFrames: string[] }).inputFrames;
       const start = frames.length;
@@ -294,14 +289,12 @@ test("library play reaches a playing video and a stereo answer", { timeout: 60_0
       document.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "ArrowRight", code: "ArrowRight" }));
       return {
         sent: frames.slice(start),
-        line: document.querySelector("#mouse-debug")?.textContent ?? "",
         menu: document.querySelector("#menu-resume") !== null,
       };
     });
     assert.equal(returned.menu, false);
     assert.equal(returned.sent.some((line) => line.includes('"code":"ArrowRight"')), true);
     assert.equal(returned.sent.some((line) => line.includes('"type":"mouse-move"')), true);
-    assert.match(returned.line, /mouse (fallback|locked) in \d+ sent [1-9]/);
   } finally {
     await browser.close();
     await mock.close();

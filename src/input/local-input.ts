@@ -13,10 +13,6 @@ export function mouseMode(input: { enabled: boolean; capturing: boolean; locked:
   return input.locked ? "locked" : "fallback";
 }
 
-export function mouseStatusLine(mode: MouseMode, seen: number, sent: number): string {
-  return `mouse ${mode} in ${seen} sent ${sent}`;
-}
-
 export function pointerEdge(type: string): PointerEdge | null {
   switch (type) {
     case "pointerdown":
